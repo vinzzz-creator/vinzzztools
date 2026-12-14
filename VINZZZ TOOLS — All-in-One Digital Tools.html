@@ -1111,6 +1111,40 @@ const P={
       html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(raw)}</pre></details>`
     };
   },
+  bypass:j=>{
+    const rawObj=(j.data&&typeof j.data==='object'&&!Array.isArray(j.data))?j.data:(j.result&&typeof j.result==='object'&&!Array.isArray(j.result))?j.result:{};
+    const strRes=typeof j.result==='string'?j.result:typeof j.data==='string'?j.data:'';
+    const src=Object.keys(rawObj).length?rawObj:j;
+    const urlKeys=['destination','target','bypassed_url','bypassedUrl','result','url','link','download','download_url','redirect','redirect_url'];
+    let targetUrl=okU(strRes);
+    if(!targetUrl){
+      for(const k of urlKeys){
+        const u=okU(src[k]);
+        if(u){targetUrl=u;break}
+      }
+    }
+    if(!targetUrl){
+      for(const k of urlKeys){
+        const u=okU(j[k]);
+        if(u){targetUrl=u;break}
+      }
+    }
+    const skip=new Set(['status','success','ok','creator','author','message','msg','error']);
+    const lbl={url:'URL Tujuan',destination:'URL Tujuan',target:'Target',bypassed_url:'URL Bypass',bypassedUrl:'URL Bypass',original_url:'URL Asli',originalUrl:'URL Asli',link:'Link',title:'Judul',type:'Tipe',time:'Waktu'};
+    const fmtV=v=>typeof v==='boolean'?(v?'Ya':'Tidak'):(v!=null&&typeof v==='object')?JSON.stringify(v):v;
+    const info=Object.entries(src).filter(([k,v])=>!skip.has(k)&&v!=null&&v!=='').map(([k,v])=>[lbl[k]||k.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase()),fmtV(v)]);
+    const dl=[];
+    if(targetUrl)dl.push({t:'link',l:'Buka link tujuan',u:targetUrl});
+    const origUrl=okU(src.original_url||src.originalUrl||j.original_url||j.originalUrl);
+    if(origUrl&&origUrl!==targetUrl)dl.push({t:'link',l:'URL asli',u:origUrl});
+    return{
+      title:src.title||j.title||(targetUrl?'Bypass Berhasil':'Hasil Bypass'),
+      sub:targetUrl||j.message||src.message||'',
+      info:info.length?info:(targetUrl?[['URL Tujuan',targetUrl]]:[['Status',j.status===false||j.success===false?'Gagal':'Selesai']]),
+      dl,
+      html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`
+    };
+  },
   igs:j=>{
     const d=j.data||j.result||{},u=d.username||'';
     return{
@@ -1254,7 +1288,7 @@ const T=[
   {id:'pngtojpg',c:'Tools',n:'PNG to JPG',i:'file-image',p:'/api/pngtojpg/',kind:'img',f:[{k:'url',l:'Gambar PNG',t:IMG,acc:'image/png'}]},
   {id:'ampreset',c:'Tools',n:'AM Preset',i:'sliders-horizontal',p:'/api/ampreset',kind:'json',parse:P.amp,f:[{k:'url',l:'Link TikTok preset',t:LK,ph:'https://vt.tiktok.com/...'}]},
   {id:'amverif',c:'Tools',n:'AM Verif',i:'shield-check',p:'/am/verif/',kind:'json',parse:P.amverif,
-    noticeHtml:'<b>Cara pakai:</b> (1) Ambil API key di <a href="https://api.nexadev.my.id/home" target="_blank" rel="noopener" style="color:var(--ac);font-weight:600;text-decoration:underline">api.nexadev.my.id/home</a>. (2) Kirim permintaan verifikasi dari Alight Motion terlebih dahulu hingga notifikasi email masuk, lalu salin tautan verifikasi dari email tersebut dan tempel ke kolom <b>Link Verifikasi</b>.',
+    noticeHtml:'<b>Cara pakai:</b> (1) Ambil API key di <a href="https://api.nexadev.my.id/home" target="_blank" rel="noopener" style="color:var(--ac);font-weight:600;text-decoration:underline">api.nexadev.my.id/home</a> (<b>1 API Key berlaku untuk 1 kali verifikasi</b>). (2) Kirim permintaan verifikasi dari Alight Motion terlebih dahulu hingga notifikasi email masuk, lalu salin tautan verifikasi dari email tersebut dan tempel ke kolom <b>Link Verifikasi</b>.',
     f:[
       {k:'key',l:'API Key',ph:'YOUR_KEY'},
       {k:'email',l:'Email',t:'email',im:'email',ph:'user@email.com'},
@@ -1262,6 +1296,13 @@ const T=[
     ]
   },
   {id:'wink',c:'Tools',n:'Wink HD',i:'sparkles',p:'/api/wink',kind:'json',parse:P.wink,f:[{k:'url',l:'Gambar',t:IMG}]},
+  {id:'bypass',c:'Tools',n:'Linkvertise Bypass',i:'link',p:'/api/bypass',kind:'json',parse:P.bypass,
+    noticeHtml:'<b>Linkvertise Bypass:</b> Lewati halaman iklan Linkvertise untuk mengambil link tujuan secara langsung. <b>1 API Key berlaku untuk 1 kali bypass</b> — ambil key di <a href="https://api.nexadev.my.id/home" target="_blank" rel="noopener" style="color:var(--ac);font-weight:600;text-decoration:underline">api.nexadev.my.id/home</a>.',
+    f:[
+      {k:'key',l:'API Key',ph:'YOUR_KEY'},
+      {k:'url',l:'Link Linkvertise',t:LK,ph:'https://linkvertise.com/519136/resource-pack-hd?o=sharing'}
+    ]
+  },
   {id:'uploader',c:'Tools',n:'Uploader',i:'cloud-upload',kind:'uploader',f:[]},
 
   {id:'quran',c:'Islami',n:"Al-Qur'an Audio",i:'book-open',p:'/api/quranaudio/',kind:'json',parse:P.qr,x:{mode:'full'},f:[{k:'surah',al:'surat',l:'Nomor surat (1–114)',ph:'1',im:'numeric',min:1,max:114}]},
