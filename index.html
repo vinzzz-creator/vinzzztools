@@ -715,6 +715,7 @@ const ICN={
 'flame':'<path d="M12 21c-4 0-6.5-2.7-6.5-6.2 0-3.6 2.8-5.6 4-8.8 1.8 1.4 2.5 3.2 2.5 5 1-.6 1.7-1.7 2-3 1.6 1.6 2.5 4 2.5 6.6 0 3.6-2.5 6.4-4.5 6.4z"/>',
 'smile':'<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/>',
 'volume-2':'<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+'shield-check':'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
 'shuffle':'<path d="M3 7h3.5c4 0 5 10 9 10H21"/><path d="M3 17h3.5c1.6 0 2.7-1.6 3.6-3.5"/><path d="M14 10.5c.9-1.9 2-3.5 3.6-3.5H21"/><path d="m18 4 3 3-3 3"/><path d="m18 14 3 3-3 3"/>'
 };
 const dash=s=>s.replace(/<(path|circle|rect|line|polyline|ellipse)\b/g,'<$1 pathLength="1"');
@@ -1088,6 +1089,28 @@ const P={
       html
     };
   },
+  amverif:j=>{
+    const d=(j.data&&typeof j.data==='object'&&!Array.isArray(j.data))?j.data:(j.result&&typeof j.result==='object'&&!Array.isArray(j.result))?j.result:{};
+    const src=Object.keys(d).length?d:j;
+    const skip=new Set(['status','success','ok','creator','author','message','msg','error']);
+    const lbl={email:'Email',verified:'Terverifikasi',uid:'UID',userId:'User ID',user_id:'User ID',account:'Akun',link:'Link',url:'URL',redirectUrl:'URL Redirect',redirect_url:'URL Redirect',token:'Token',oobCode:'OOB Code',mode:'Mode',apiKey:'API Key',time:'Waktu',timestamp:'Waktu',createdAt:'Dibuat'};
+    const fmtV=v=>typeof v==='boolean'?(v?'Ya':'Tidak'):(v!=null&&typeof v==='object')?JSON.stringify(v):v;
+    const info=Object.entries(src).filter(([k,v])=>!skip.has(k)&&v!=null&&v!=='').map(([k,v])=>[lbl[k]||k.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase()),fmtV(v)]);
+    const links=[];
+    for(const k of ['url','link','redirectUrl','redirect_url','download']){
+      const u=okU(src[k]||j[k]);
+      if(u&&!links.some(x=>x.u===u))links.push({t:'link',l:'Buka tautan',u});
+    }
+    const raw=JSON.stringify(j,null,2);
+    const title=j.message||d.message||(j.status===true||j.success===true||j.ok===true?'Verifikasi AM berhasil':'Hasil AM Verif');
+    const sub=src.email||j.email||'';
+    return{
+      title,sub,
+      info:info.length?info:[['Status',j.status===false||j.success===false?'Gagal':'Berhasil']],
+      dl:links,
+      html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(raw)}</pre></details>`
+    };
+  },
   igs:j=>{
     const d=j.data||j.result||{},u=d.username||'';
     return{
@@ -1230,6 +1253,14 @@ const T=[
   {id:'autotrace',c:'Tools',n:'Auto Trace',i:'pen-tool',p:'/api/autotrace/',kind:'json',parse:P.trace,f:[{k:'url',l:'Gambar',t:IMG,up:1}]},
   {id:'pngtojpg',c:'Tools',n:'PNG to JPG',i:'file-image',p:'/api/pngtojpg/',kind:'img',f:[{k:'url',l:'Gambar PNG',t:IMG,acc:'image/png'}]},
   {id:'ampreset',c:'Tools',n:'AM Preset',i:'sliders-horizontal',p:'/api/ampreset',kind:'json',parse:P.amp,f:[{k:'url',l:'Link TikTok preset',t:LK,ph:'https://vt.tiktok.com/...'}]},
+  {id:'amverif',c:'Tools',n:'AM Verif',i:'shield-check',p:'/am/verif/',kind:'json',parse:P.amverif,
+    noticeHtml:'<b>Cara pakai:</b> (1) Ambil API key di <a href="https://api.nexadev.my.id/home" target="_blank" rel="noopener" style="color:var(--ac);font-weight:600;text-decoration:underline">api.nexadev.my.id/home</a>. (2) Kirim permintaan verifikasi dari Alight Motion terlebih dahulu hingga notifikasi email masuk, lalu salin tautan verifikasi dari email tersebut dan tempel ke kolom <b>Link Verifikasi</b>.',
+    f:[
+      {k:'key',l:'API Key',ph:'YOUR_KEY'},
+      {k:'email',l:'Email',t:'email',im:'email',ph:'user@email.com'},
+      {k:'link',l:'Link Verifikasi',t:LK,ph:'https://alight-creative.firebaseapp.com/__/auth/links?...'}
+    ]
+  },
   {id:'wink',c:'Tools',n:'Wink HD',i:'sparkles',p:'/api/wink',kind:'json',parse:P.wink,f:[{k:'url',l:'Gambar',t:IMG}]},
   {id:'uploader',c:'Tools',n:'Uploader',i:'cloud-upload',kind:'uploader',f:[]},
 
@@ -1572,11 +1603,12 @@ function fld(f){
   if(f.t===LK)ex=`<button type="button" class="b sm" data-paste="${f.k}"><i data-lucide="clipboard-paste"></i>Tempel</button>`;
   return `<div class="fl" id="fl_${f.k}"><label for="${id}">${esc(f.l)}${f.opt?' <span class="opt">(opsional)</span>':''}</label><div class="row">${inp}${ex}</div><p class="ferr" id="fe_${f.k}" hidden></p>${f.t===IMG?`<div class="pv" id="pv_${f.k}"></div>`:''}</div>`;
 }
-const head=t=>`<div class="row" style="justify-content:space-between"><button type="button" class="b sm" data-back><i data-lucide="arrow-left"></i>Kembali</button><button type="button" class="b sm favb-btn${favs.has(t.id)?' on':''}" data-fav="${esc(t.id)}"><i data-lucide="star"></i>${favs.has(t.id)?'Difavoritkan':'Favorit'}</button></div><div class="th"><div class="ib"><i data-lucide="${t.i}"></i></div><div><h2>${esc(t.n)}</h2><p>${esc(t.c)}</p></div></div>${t.notice?`<div class="notice"><i data-lucide="info"></i><span>${esc(t.notice)}</span></div>`:''}`;
+const head=t=>`<div class="row" style="justify-content:space-between"><button type="button" class="b sm" data-back><i data-lucide="arrow-left"></i>Kembali</button><button type="button" class="b sm favb-btn${favs.has(t.id)?' on':''}" data-fav="${esc(t.id)}"><i data-lucide="star"></i>${favs.has(t.id)?'Difavoritkan':'Favorit'}</button></div><div class="th"><div class="ib"><i data-lucide="${t.i}"></i></div><div><h2>${esc(t.n)}</h2><p>${esc(t.c)}</p></div></div>${t.noticeHtml?`<div class="notice"><i data-lucide="info"></i><span>${t.noticeHtml}</span></div>`:t.notice?`<div class="notice"><i data-lucide="info"></i><span>${esc(t.notice)}</span></div>`:''}`;
 
 function validateField(f,val){
   if(!val){return f.opt?'':(f.up?'Silakan unggah gambar terlebih dahulu.':'Kolom "'+f.l+'" wajib diisi.')}
   if(f.t===LK&&!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(val))return 'Masukkan tautan URL yang valid (diawali http:// atau https://).';
+  if(f.t==='email'&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val))return 'Masukkan alamat email yang valid.';
   if(f.t===IMG&&f.k!=='url'&&!/^https?:\/\/[^\s]+/i.test(val))return 'Masukkan URL gambar yang valid atau gunakan tombol Upload.';
   if(f.im==='numeric'){
     if(!/^\d+$/.test(val))return 'Harus berupa angka saja.';
