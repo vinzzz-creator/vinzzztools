@@ -866,6 +866,89 @@ async function hlsDl(url,name,btn){
 }
 
 /* ===== helper parser ===== */
+function stalkerParse(j,defTitle,openUrl){
+  const raw=(j.data&&typeof j.data==='object'&&!Array.isArray(j.data))?j.data:(j.result&&typeof j.result==='object'&&!Array.isArray(j.result))?j.result:{};
+  const d=Object.keys(raw).length?raw:j;
+  const user=d.username||d.login||d.user||d.uniqueId||'';
+  const name=d.name||d.nickname||d.displayName||d.fullName||user||defTitle;
+  const thumb=okU(d.avatar||d.avatar_url||d.photo||d.profile||d.profile_pic||d.image);
+  const stats=[
+    ['Pengikut',d.followers??d.follower],
+    ['Mengikuti',d.following??d.followings],
+    ['Postingan',d.posts??d.videos??d.tweets],
+    ['Likes',d.likes??d.hearts??d.heart],
+    ['Repo',d.public_repos??d.repos]
+  ].filter(x=>x[1]!=null&&x[1]!=='');
+  const skip=new Set(['status','success','ok','creator','author','message','msg','error','avatar','avatar_url','photo','profile','profile_pic','image','bio','description','signature','followers','follower','following','followings','posts','videos','tweets','likes','hearts','heart','public_repos','repos']);
+  const lbl={id:'ID',uid:'UID',zone:'Zone / Server',server:'Server',region:'Region',country:'Negara',username:'Username',login:'Username',name:'Nama',nickname:'Nickname',displayName:'Display Name',verified:'Verified',private:'Akun Privat',created_at:'Dibuat',createdAt:'Dibuat',location:'Lokasi',company:'Perusahaan',blog:'Website',url:'URL'};
+  const fmtV=v=>typeof v==='boolean'?(v?'Ya':'Tidak'):(v!=null&&typeof v==='object')?JSON.stringify(v):v;
+  const info=Object.entries(d).filter(([k,v])=>!skip.has(k)&&v!=null&&v!=='').map(([k,v])=>[lbl[k]||k.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase()),fmtV(v)]);
+  const dl=[];
+  if(thumb)dl.push({t:'image',l:'Foto profil',u:thumb,n:safeName(user||name||'avatar')+'.jpg'});
+  const profUrl=openUrl?openUrl(d,user):okU(d.html_url||d.url||d.profile_url);
+  if(profUrl)dl.push({t:'link',l:'Buka profil '+defTitle,u:profUrl});
+  return{
+    title:name,
+    sub:user?'@'+user:(d.id?'ID '+d.id:''),
+    thumb,
+    tags:[d.verified&&'Verified',d.private&&'Private'],
+    stats,
+    info,
+    desc:d.bio||d.description||d.signature||'',
+    descLabel:'Bio',
+    descOpen:1,
+    dl,
+    html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`
+  };
+}
+
+function ytMedia(j,defTitle){
+  let d=(j.data&&typeof j.data==='object')?j.data:(j.result&&typeof j.result==='object')?j.result:j;
+  if(Array.isArray(d))d=d[0]||{};
+  const meta=(d.metadata&&typeof d.metadata==='object')?d.metadata:(d.info&&typeof d.info==='object')?d.info:{};
+  const title=d.title||meta.title||j.title||defTitle;
+  const author=d.author||d.channel||meta.author||meta.channel||(d.owner&&d.owner.name)||'';
+  const dur=d.duration||d.timestamp||meta.duration||'';
+  const thumb=okU(d.thumbnail||d.image||d.cover||meta.thumbnail);
+  const dl=[],seen=new Set();
+  const add=(t,l,u,n)=>{const s=okU(u);if(!s||seen.has(s))return;seen.add(s);dl.push({t,l,u:s,n})};
+  const base=safeName(title||'youtube');
+  for(const k of ['audio','mp3','audio_url','audioUrl','download_audio','music'])add('audio','Audio MP3',d[k]&&typeof d[k]==='object'?d[k].url:d[k],base+'.mp3');
+  for(const k of ['video','mp4','video_url','videoUrl','download_video','dl_url'])add('video','Video MP4',d[k]&&typeof d[k]==='object'?d[k].url:d[k],base+'.mp4');
+  const du=d.download_url||d.downloadUrl||d.download||d.dl;
+  if(typeof du==='string'){
+    const isAud=/mp3|m4a|audio/i.test(d.type||du);
+    add(isAud?'audio':'video',isAud?'Unduh Audio':'Unduh Video',du,base+(isAud?'.mp3':'.mp4'));
+  }else if(du&&typeof du==='object'){
+    if(Array.isArray(du))du.forEach((x,i)=>{const u=U(x);const isAud=/mp3|m4a|audio/i.test((x&&x.type)||u||'');add(isAud?'audio':'video',(x&&(x.quality||x.label||x.type))||'File '+(i+1),u,base+(isAud?'.mp3':'.mp4'))});
+    else{add('audio','Audio MP3',du.audio||du.mp3,base+'.mp3');add('video','Video MP4',du.video||du.mp4||du.url,base+'.mp4')}
+  }
+  const ytWatch=okU(d.url||d.link||meta.url);
+  if(ytWatch){
+    if(/youtube\.com|youtu\.be/i.test(ytWatch))add('link','Buka di YouTube',ytWatch);
+    else{
+      const isAud=/mp3|m4a|audio/i.test(d.type||ytWatch);
+      add(isAud?'audio':'video',isAud?'Audio':'Video'+(d.quality?' '+d.quality:''),ytWatch,base+(isAud?'.mp3':'.mp4'));
+    }
+  }
+  return{
+    title,
+    sub:[author,dur].filter(Boolean).join(' · '),
+    thumb,
+    info:[['Channel',author],['Durasi',dur],['Kualitas',d.quality||meta.quality],['Ukuran',d.size||d.filesize],['Views',nfmt(d.views||meta.views)],['Rilis',d.uploaded||d.published||meta.ago]],
+    dl,
+    html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`
+  };
+}
+function ytList(arr,title,j){
+  const html=arr.map((x,i)=>{
+    const u=okU(x.download_url||x.downloadUrl||x.url||x.link);
+    const sub=[x.author||x.channel,x.duration||x.timestamp,x.views?nfmt(x.views)+' views':''].filter(Boolean).join(' · ');
+    return `<div class="li" style="--i:${Math.min(i,12)}"><i data-lucide="film"></i><div class="g1"><b>${esc(x.title||x.name||'Video '+(i+1))}</b>${sub?`<p>${esc(sub)}</p>`:''}</div>${u?`<a class="b sm" href="${esc(u)}" target="_blank" rel="noopener"><i data-lucide="external-link"></i></a><button type="button" class="b sm" data-a="cp" data-u="${esc(u)}"><i data-lucide="copy"></i></button>`:''}</div>`;
+  }).join('');
+  return{title,sub:arr.length+' hasil ditemukan',html:html+`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`};
+}
+
 const U=x=>!x?null:typeof x==='string'?x:(x.url||x.imageUrl||null);
 const nl=s=>{s=String(s??'');return /\n/.test(s)?s:s.replace(/\\n/g,'\n')};
 const strip=h=>{try{return new DOMParser().parseFromString(String(h||''),'text/html').body.textContent.trim()}catch{return String(h||'')}};
@@ -1089,61 +1172,211 @@ const P={
       html
     };
   },
-  amverif:j=>{
-    const d=(j.data&&typeof j.data==='object'&&!Array.isArray(j.data))?j.data:(j.result&&typeof j.result==='object'&&!Array.isArray(j.result))?j.result:{};
-    const src=Object.keys(d).length?d:j;
-    const skip=new Set(['status','success','ok','creator','author','message','msg','error']);
-    const lbl={email:'Email',verified:'Terverifikasi',uid:'UID',userId:'User ID',user_id:'User ID',account:'Akun',link:'Link',url:'URL',redirectUrl:'URL Redirect',redirect_url:'URL Redirect',token:'Token',oobCode:'OOB Code',mode:'Mode',apiKey:'API Key',time:'Waktu',timestamp:'Waktu',createdAt:'Dibuat'};
-    const fmtV=v=>typeof v==='boolean'?(v?'Ya':'Tidak'):(v!=null&&typeof v==='object')?JSON.stringify(v):v;
-    const info=Object.entries(src).filter(([k,v])=>!skip.has(k)&&v!=null&&v!=='').map(([k,v])=>[lbl[k]||k.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase()),fmtV(v)]);
-    const links=[];
-    for(const k of ['url','link','redirectUrl','redirect_url','download']){
-      const u=okU(src[k]||j[k]);
-      if(u&&!links.some(x=>x.u===u))links.push({t:'link',l:'Buka tautan',u});
-    }
-    const raw=JSON.stringify(j,null,2);
-    const title=j.message||d.message||(j.status===true||j.success===true||j.ok===true?'Verifikasi AM berhasil':'Hasil AM Verif');
-    const sub=src.email||j.email||'';
+  ytplay:j=>ytMedia(j,'YouTube Play'),
+  ytmp4:j=>ytMedia(j,'YouTube MP4'),
+  ytvideo:j=>{
+    const arr=Array.isArray(j.data)?j.data:Array.isArray(j.result)?j.result:Array.isArray(j.results)?j.results:null;
+    if(arr&&arr.length>1)return ytList(arr,'Hasil YouTube Video',j);
+    return ytMedia(j,'YouTube Video');
+  },
+  ytplaylist:j=>{
+    const d=(j.data&&typeof j.data==='object'&&!Array.isArray(j.data))?j.data:(j.result&&typeof j.result==='object'&&!Array.isArray(j.result))?j.result:j;
+    const arr=Array.isArray(j.data)?j.data:Array.isArray(j.result)?j.result:(d.videos||d.items||d.list||d.playlist||d.tracks||d.results||[]);
+    const list=Array.isArray(arr)?arr:[];
+    const info=[
+      ['Channel',d.channel||d.author||(d.owner&&d.owner.name)],
+      ['Total video',d.total||d.videoCount||d.count||(list.length||null)],
+      ['Views',d.views]
+    ];
+    const html=list.map((x,i)=>{
+      const u=okU(x.url||x.link||(x.videoId?'https://www.youtube.com/watch?v='+x.videoId:''));
+      const sub=[x.author||x.channel,x.duration||x.timestamp].filter(Boolean).join(' · ');
+      return `<div class="li" style="--i:${Math.min(i,12)}"><i data-lucide="film"></i><div class="g1"><b>${esc((i+1)+'. '+(x.title||x.name||'Video'))}</b>${sub?`<p>${esc(sub)}</p>`:''}</div>${u?`<a class="b sm" href="${esc(u)}" target="_blank" rel="noopener"><i data-lucide="external-link"></i></a><button type="button" class="b sm" data-a="cp" data-u="${esc(u)}"><i data-lucide="copy"></i></button>`:''}</div>`;
+    }).join('');
     return{
-      title,sub,
-      info:info.length?info:[['Status',j.status===false||j.success===false?'Gagal':'Berhasil']],
-      dl:links,
-      html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(raw)}</pre></details>`
+      title:d.title||j.title||'YouTube Playlist',
+      sub:d.description||d.url||'',
+      thumb:okU(d.thumbnail||d.image||(list[0]&&(list[0].thumbnail||list[0].image))),
+      info,
+      html:html+(html?`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`:'')
     };
   },
-  bypass:j=>{
-    const rawObj=(j.data&&typeof j.data==='object'&&!Array.isArray(j.data))?j.data:(j.result&&typeof j.result==='object'&&!Array.isArray(j.result))?j.result:{};
-    const strRes=typeof j.result==='string'?j.result:typeof j.data==='string'?j.data:'';
-    const src=Object.keys(rawObj).length?rawObj:j;
-    const urlKeys=['destination','target','bypassed_url','bypassedUrl','result','url','link','download','download_url','redirect','redirect_url'];
-    let targetUrl=okU(strRes);
-    if(!targetUrl){
-      for(const k of urlKeys){
-        const u=okU(src[k]);
-        if(u){targetUrl=u;break}
-      }
-    }
-    if(!targetUrl){
-      for(const k of urlKeys){
-        const u=okU(j[k]);
-        if(u){targetUrl=u;break}
-      }
-    }
-    const skip=new Set(['status','success','ok','creator','author','message','msg','error']);
-    const lbl={url:'URL Tujuan',destination:'URL Tujuan',target:'Target',bypassed_url:'URL Bypass',bypassedUrl:'URL Bypass',original_url:'URL Asli',originalUrl:'URL Asli',link:'Link',title:'Judul',type:'Tipe',time:'Waktu'};
-    const fmtV=v=>typeof v==='boolean'?(v?'Ya':'Tidak'):(v!=null&&typeof v==='object')?JSON.stringify(v):v;
-    const info=Object.entries(src).filter(([k,v])=>!skip.has(k)&&v!=null&&v!=='').map(([k,v])=>[lbl[k]||k.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase()),fmtV(v)]);
-    const dl=[];
-    if(targetUrl)dl.push({t:'link',l:'Buka link tujuan',u:targetUrl});
-    const origUrl=okU(src.original_url||src.originalUrl||j.original_url||j.originalUrl);
-    if(origUrl&&origUrl!==targetUrl)dl.push({t:'link',l:'URL asli',u:origUrl});
+  fb:j=>{
+    let d=(j.data&&typeof j.data==='object')?j.data:(j.result&&typeof j.result==='object')?j.result:j;
+    if(Array.isArray(d))d=d[0]||{};
+    const title=d.title||j.title||'Facebook Video';
+    const base=safeName(title);
+    const dl=[],seen=new Set();
+    const add=(l,u,t='video')=>{const s=okU(u);if(!s||seen.has(s))return;seen.add(s);dl.push({t,l,u:s,n:base+(t==='audio'?'.mp3':'.mp4')})};
+    for(const [k,lbl] of [['hd','Video HD'],['sd','Video SD'],['video_hd','Video HD'],['video_sd','Video SD'],['video','Video'],['video_url','Video'],['url','Video'],['download','Video'],['download_url','Video']])add(lbl,d[k]);
+    const arr=Array.isArray(d.links)?d.links:Array.isArray(d.urls)?d.urls:Array.isArray(d.media)?d.media:Array.isArray(j.data)?j.data:Array.isArray(j.result)?j.result:[];
+    arr.forEach((x,i)=>{
+      if(typeof x==='string')add('Video '+(i+1),x);
+      else if(x&&typeof x==='object')add(x.quality||x.resolution||x.label||x.type||('Video '+(i+1)),x.url||x.link||x.download);
+    });
+    if(d.links&&typeof d.links==='object'&&!Array.isArray(d.links))Object.entries(d.links).forEach(([k,v])=>add(k.toUpperCase(),v));
     return{
-      title:src.title||j.title||(targetUrl?'Bypass Berhasil':'Hasil Bypass'),
-      sub:targetUrl||j.message||src.message||'',
-      info:info.length?info:(targetUrl?[['URL Tujuan',targetUrl]]:[['Status',j.status===false||j.success===false?'Gagal':'Selesai']]),
+      title,
+      sub:[d.author||d.owner,d.duration].filter(Boolean).join(' · '),
+      thumb:okU(d.thumbnail||d.cover||d.image),
+      info:[['Durasi',d.duration],['Author',d.author||d.owner]],
       dl,
       html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`
     };
+  },
+  spoplay:j=>{
+    let d=(j.data&&typeof j.data==='object')?j.data:(j.result&&typeof j.result==='object')?j.result:j;
+    if(Array.isArray(d))d=d[0]||{};
+    const title=d.title||d.name||j.title||'Spotify Play';
+    const artist=d.artist||d.author||d.artists||(d.owner&&d.owner.name)||'';
+    const base=safeName(title);
+    const dl=[],seen=new Set();
+    const add=(t,l,u,n)=>{const s=okU(u);if(!s||seen.has(s))return;seen.add(s);dl.push({t,l,u:s,n})};
+    add('audio','Preview',d.preview||d.preview_url,base+'-preview.mp3');
+    for(const k of ['download','download_url','downloadUrl','mp3','audio','audio_url','dl'])add('audio','Full MP3',d[k],base+'.mp3');
+    const u=okU(d.url||d.link);
+    if(u){
+      if(/open\.spotify\.com/i.test(u))add('link','Buka di Spotify',u);
+      else add('audio','Full MP3',u,base+'.mp3');
+    }
+    return{
+      title,
+      sub:Array.isArray(artist)?artist.join(', '):artist,
+      thumb:okU(d.thumbnail||d.cover||d.image),
+      info:[['Album',d.album],['Durasi',d.duration],['Rilis',d.release_date||d.published]],
+      dl,
+      html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`
+    };
+  },
+  spopl:j=>{
+    const d=(j.data&&typeof j.data==='object'&&!Array.isArray(j.data))?j.data:(j.result&&typeof j.result==='object'&&!Array.isArray(j.result))?j.result:j;
+    const arr=Array.isArray(j.data)?j.data:Array.isArray(j.result)?j.result:(d.tracks||d.items||d.list||d.songs||d.results||[]);
+    const list=Array.isArray(arr)?arr:[];
+    const html=list.map((x,i)=>{
+      const title=x.title||x.name||'Track '+(i+1);
+      const art=Array.isArray(x.artists)?x.artists.join(', '):(x.artist||x.author||'');
+      const sub=[art,x.duration].filter(Boolean).join(' · ');
+      const dlU=okU(x.download||x.download_url||x.mp3||x.audio);
+      const lkU=okU(x.url||x.link);
+      const u=dlU||lkU;
+      return `<div class="li" style="--i:${Math.min(i,12)}"><i data-lucide="music"></i><div class="g1"><b>${esc((i+1)+'. '+title)}</b>${sub?`<p>${esc(sub)}</p>`:''}${dlU?`<audio controls preload="none" src="${esc(dlU)}"></audio>`:''}</div>${dlU?`<button type="button" class="b sm" data-a="dl" data-u="${esc(dlU)}" data-n="${esc(safeName(title)+'.mp3')}"><i data-lucide="download"></i></button>`:lkU?`<a class="b sm" href="${esc(lkU)}" target="_blank" rel="noopener"><i data-lucide="external-link"></i></a>`:''}${u?`<button type="button" class="b sm" data-a="cp" data-u="${esc(u)}"><i data-lucide="copy"></i></button>`:''}</div>`;
+    }).join('');
+    return{
+      title:d.title||d.name||j.title||'Spotify Playlist',
+      sub:d.owner||d.author||d.description||'',
+      thumb:okU(d.thumbnail||d.cover||d.image||(list[0]&&(list[0].thumbnail||list[0].cover))),
+      info:[['Pembuat',d.owner||d.author],['Total lagu',d.total||d.count||(list.length||null)]],
+      html:html+`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`
+    };
+  },
+  igall:j=>{
+    const base=P.ig(j);
+    if(base.dl&&base.dl.length){
+      base.html=`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`;
+      return base;
+    }
+    const r=j.result||j.data||j;
+    const arr=Array.isArray(r)?r:(r.media||r.items||r.urls||r.links||[]);
+    const dl=[],seen=new Set();
+    const push=(x,i)=>{
+      const s=okU(typeof x==='string'?x:(x&&(x.url||x.download||x.video_url||x.image_url||x.src)));
+      if(!s||seen.has(s))return;seen.add(s);
+      const isVid=/video|mp4/i.test((x&&x.type)||'')||/\.(mp4|mov|webm)(\?|$)/i.test(s);
+      dl.push({t:isVid?'video':'image',l:(isVid?'Video ':'Foto ')+(dl.length+1),u:s,n:'ig-'+(dl.length+1)+(isVid?'.mp4':'.jpg')});
+    };
+    if(Array.isArray(arr))arr.forEach(push);
+    else if(r&&typeof r==='object'){
+      ['video','video_url','url','download_url','image','image_url'].forEach((k,i)=>{if(r[k])push(r[k],i)});
+    }
+    return{
+      title:base.title||'Instagram',
+      sub:base.sub||'',
+      thumb:base.thumb||okU(r&&r.thumbnail),
+      info:base.info||[],
+      dl,
+      html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`
+    };
+  },
+  igstories:j=>{
+    const d=(j.data&&typeof j.data==='object'&&!Array.isArray(j.data))?j.data:(j.result&&typeof j.result==='object'&&!Array.isArray(j.result))?j.result:j;
+    const arr=Array.isArray(j.data)?j.data:Array.isArray(j.result)?j.result:(d.stories||d.items||d.list||d.media||[]);
+    const list=Array.isArray(arr)?arr:[];
+    const dl=[],seen=new Set();
+    list.forEach((x,i)=>{
+      const s=okU(typeof x==='string'?x:(x&&(x.url||x.video_url||x.image_url||x.download||x.src)));
+      if(!s||seen.has(s))return;seen.add(s);
+      const isVid=/video|mp4/i.test((x&&x.type)||'')||/\.(mp4|mov|webm)(\?|$)/i.test(s);
+      dl.push({t:isVid?'video':'image',l:'Story '+(dl.length+1)+(isVid?' (Video)':' (Foto)'),u:s,n:'ig-story-'+(dl.length+1)+(isVid?'.mp4':'.jpg')});
+    });
+    const u=d.username||j.username||'';
+    return{
+      title:u?'@'+u:'Instagram Stories',
+      sub:dl.length?dl.length+' story ditemukan':'Tidak ada story aktif',
+      thumb:okU(d.avatar||d.profile_pic||d.thumbnail),
+      info:[['Username',u?'@'+u:null],['Jumlah story',dl.length]],
+      dl,
+      html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`
+    };
+  },
+  ml:j=>stalkerParse(j,'Mobile Legends'),
+  pubg:j=>stalkerParse(j,'PUBG'),
+  ttstalk:j=>stalkerParse(j,'TikTok',(d,u)=>u?'https://www.tiktok.com/@'+u:''),
+  twstalk:j=>stalkerParse(j,'Twitter / X',(d,u)=>u?'https://x.com/'+u:''),
+  ghstalk:j=>stalkerParse(j,'GitHub',(d,u)=>okU(d.html_url)||(u?'https://github.com/'+u:'')),
+  ascii:j=>{
+    const d=j.data||j.result||j;
+    const raw=typeof d==='string'?d:(d.ascii||d.result||d.text||d.output||JSON.stringify(j,null,2));
+    const u=okU(typeof d==='string'?d:(d.url||d.image||d.video));
+    if(u&&!/\n/.test(raw))return{title:'ASCII Art',dl:[{t:/mp4|webm/i.test(u)?'video':'image',l:'Hasil',u,n:'ascii-'+(Date.now())}]};
+    return{title:'ASCII Art',html:`<pre style="background:var(--in);border:1px solid var(--ln);border-radius:10px;padding:12px;overflow:auto;font:9px/1.15 'JetBrains Mono',monospace;white-space:pre">${esc(raw)}</pre><div class="row" style="margin-top:10px"><button type="button" class="b sm" data-a="cp" data-u="${esc(raw)}"><i data-lucide="copy"></i>Salin ASCII</button></div>`};
+  },
+  ytsearch:j=>{
+    const arr=arrOf(j).filter(x=>x&&typeof x==='object');
+    const html=arr.map((x,i)=>{
+      const u=okU(x.url||x.link||(x.videoId?'https://www.youtube.com/watch?v='+x.videoId:''));
+      const sub=[x.author||x.channel,x.duration||x.timestamp,x.views?cfmt(x.views)+' views':''].filter(Boolean).join(' · ');
+      return `<div class="li" style="--i:${Math.min(i,12)}"><i data-lucide="film"></i><div class="g1"><b>${esc(x.title||x.name||'Video '+(i+1))}</b>${sub?`<p>${esc(sub)}</p>`:''}</div>${u?`<a class="b sm" href="${esc(u)}" target="_blank" rel="noopener"><i data-lucide="external-link"></i></a><button type="button" class="b sm" data-a="cp" data-u="${esc(u)}"><i data-lucide="copy"></i></button>`:''}</div>`;
+    }).join('');
+    return{title:'YouTube Search',sub:arr.length?arr.length+' video ditemukan':'Tidak ada hasil',html:html+`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`};
+  },
+  lyric:j=>{
+    let d=j.data||j.result||j;
+    if(Array.isArray(d))d=d[0]||{};
+    const lyr=typeof d==='string'?d:(d.lyrics||d.lyric||d.lirik||d.text||'');
+    return{
+      title:d.title||d.judul||j.title||'Lirik Lagu',
+      sub:d.artist||d.artis||d.author||'',
+      thumb:okU(d.thumbnail||d.image||d.cover),
+      text:nl(lyr),
+      html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`
+    };
+  },
+  pinsearch:j=>{
+    const arr=arrOf(j).filter(Boolean);
+    const dl=[];
+    arr.forEach((x,i)=>{
+      const u=okU(typeof x==='string'?x:(x.image||x.images_url||x.url||x.imageUrl||x.link));
+      if(u)dl.push({t:'image',l:(x&&x.title)||'Pin '+(i+1),u,n:'pin-'+(i+1)+'.jpg'});
+    });
+    return{title:'Pinterest Search',sub:dl.length+' gambar ditemukan',dl,html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`};
+  },
+  mcpdl:j=>{
+    const arr=arrOf(j).filter(x=>x&&typeof x==='object');
+    const html=arr.map((x,i)=>{
+      const u=okU(x.url||x.link);
+      return `<div class="li" style="--i:${Math.min(i,12)}"><i data-lucide="gamepad-2"></i><div class="g1"><b>${esc(x.title||x.name||'Addon '+(i+1))}</b>${x.description||x.author?`<p>${esc(x.description||x.author)}</p>`:''}</div>${u?`<a class="b sm" href="${esc(u)}" target="_blank" rel="noopener"><i data-lucide="external-link"></i></a><button type="button" class="b sm" data-a="cp" data-u="${esc(u)}"><i data-lucide="copy"></i></button>`:''}</div>`;
+    }).join('');
+    return{title:'MCPDL Search',sub:arr.length+' hasil ditemukan',html:html+`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`};
+  },
+  stickerget:j=>{
+    const d=(j.data&&typeof j.data==='object'&&!Array.isArray(j.data))?j.data:(j.result&&typeof j.result==='object'&&!Array.isArray(j.result))?j.result:j;
+    const arr=Array.isArray(j.data)?j.data:Array.isArray(j.result)?j.result:(d.stickers||d.sticker||d.items||d.images||[]);
+    const dl=[];
+    (Array.isArray(arr)?arr:[]).forEach((x,i)=>{
+      const u=okU(typeof x==='string'?x:(x&&(x.url||x.image||x.src||x.sticker)));
+      if(u)dl.push({t:'image',l:'Stiker '+(i+1),u,n:'sticker-'+(i+1)+'.webp'});
+    });
+    return{title:d.title||d.name||'Sticker.ly Pack',sub:d.author||d.username||'',thumb:okU(d.thumbnail||d.icon),info:[['Author',d.author||d.username],['Total stiker',dl.length]],dl,html:`<details class="dt raw" style="margin-top:8px"><summary>Respons JSON</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`};
   },
   igs:j=>{
     const d=j.data||j.result||{},u=d.username||'';
@@ -1268,10 +1501,28 @@ const T=[
   {id:'qcwa',c:'Generator',n:'QC WhatsApp',i:'message-square',p:'/qcwa',kind:'img',f:[{k:'usn',l:'Username',ph:'VINZZZ'},{k:'phone',l:'Nomor',ph:'6281234567890'},{k:'pp',l:'Foto profil',t:IMG},{k:'text',l:'Teks',ph:'pesan contoh'},{k:'mode',l:'Mode',t:'sel',o:['light','dark']},{k:'tag',l:'Tag',ph:'tag',opt:1},{k:'img',l:'Gambar',t:IMG,opt:1}]},
   {id:'igstory',c:'Generator',n:'Instagram Story',i:'camera',p:'/igstory-img',kind:'img',f:[{k:'photo',l:'Foto story',t:IMG},{k:'avatar',l:'Avatar',t:IMG},{k:'usn',l:'Username',ph:'vinzzz.tools'},{k:'name',l:'Nama',ph:'VINZZZ'}]},
   {id:'fakecall',c:'Generator',n:'Fake Call',i:'phone-call',p:'/fakecall',kind:'img',notice:'Simulasi tampilan layar panggilan palsu (hanya untuk hiburan atau mockup desain).',f:[{k:'ppurl',l:'Foto profil',t:IMG},{k:'name',l:'Nama',ph:'VINZZZ'},{k:'duration',l:'Durasi',ph:'19.45'}]},
+  {id:'brat',c:'Generator',n:'Brat Canvas',i:'type',p:'/api/canvas/brat',kind:'img',f:[{k:'text',l:'Teks',ph:'kata-kata brat'}]},
+  {id:'bratvid',c:'Generator',n:'Bratvid Canvas',i:'video',p:'/api/canvas/bratvid',kind:'img',f:[{k:'text',l:'Teks',ph:'kata-kata brat video'}]},
+  {id:'bratvid2',c:'Generator',n:'Bratvid 2',i:'video',p:'/api/bratvid2',kind:'img',f:[{k:'text',l:'Teks',ph:'kata-kata brat video 2'}]},
+  {id:'drakmeme',c:'Generator',n:'Drake Meme',i:'smile',p:'/drakmeme',kind:'img',f:[{k:'text1',l:'Teks atas (ditolak)',ph:'beli stiker'},{k:'text2',l:'Teks bawah (disukai)',ph:'bikin sendiri'}]},
+  {id:'fakeff4',c:'Generator',n:'Fake FF Squad',i:'users',p:'/api/fakeff4/',kind:'img',f:[{k:'nickname1',l:'Nickname 1',ph:'vinzzz1'},{k:'nickname2',l:'Nickname 2',ph:'vinzzz2'},{k:'nickname3',l:'Nickname 3',ph:'vinzzz3'},{k:'nickname4',l:'Nickname 4',ph:'vinzzz4'}]},
+  {id:'fakeff5',c:'Generator',n:'Fake FF Quintet',i:'users',p:'/api/fakeff5/',kind:'img',f:[{k:'nickname1',l:'Nickname 1',ph:'vinzzz1'},{k:'nickname2',l:'Nickname 2',ph:'vinzzz2'},{k:'nickname3',l:'Nickname 3',ph:'vinzzz3'},{k:'nickname4',l:'Nickname 4',ph:'vinzzz4'},{k:'nickname5',l:'Nickname 5',ph:'vinzzz5'}]},
+  {id:'musiccard',c:'Generator',n:'Music Card',i:'music-2',p:'/api/musiccard/',kind:'img',f:[{k:'lagu',l:'Judul lagu',ph:'Night Changes'},{k:'artis',l:'Nama artis',ph:'One Direction'}]},
+  {id:'pngtoascli',c:'Generator',n:'Foto to ASCII Art',i:'image',p:'/api/pngtoascli/',kind:'json',parse:P.ascii,f:[{k:'url',l:'Gambar',t:IMG}]},
+  {id:'toascli',c:'Generator',n:'MP4 to ASCII Art',i:'film',p:'/api/toascli/',kind:'json',parse:P.ascii,f:[{k:'url',l:'Link Video MP4',t:LK,ph:'https://...'}]},
   {id:'toqr',c:'Generator',n:'QR Code Generator',i:'qr-code',p:'/tools/toqr',kind:'img',f:[{k:'url',l:'URL atau teks (bisa upload gambar)',t:IMG,ph:'https://...'}]},
 
+  {id:'ytplay',c:'Downloader',n:'YouTube Play',i:'headphones',p:'/api/ytplay',kind:'json',parse:P.ytplay,f:[{k:'q',l:'Judul lagu / kata kunci',ph:'Lagu favorit...'}]},
+  {id:'ytmp4',c:'Downloader',n:'YouTube MP4',i:'video',p:'/api/ytmp4',kind:'json',parse:P.ytmp4,f:[{k:'url',l:'Link YouTube',t:LK,ph:'https://youtu.be/...'},{k:'type',l:'Tipe',t:'sel',o:['mp4','mp3']},{k:'quality',l:'Kualitas',d:'720p',ph:'360p / 720p / 1080p',opt:1}]},
+  {id:'ytvideo',c:'Downloader',n:'YouTube Video',i:'film',p:'/api/ytvideo',kind:'json',parse:P.ytvideo,f:[{k:'q',l:'Judul video / kata kunci',ph:'Judul video...'}]},
+  {id:'ytplaylist',c:'Downloader',n:'YouTube Playlist',i:'clapperboard',p:'/api/ytplaylist',kind:'json',parse:P.ytplaylist,f:[{k:'url',l:'Link Playlist YouTube',t:LK,ph:'https://www.youtube.com/playlist?list=...'}]},
   {id:'tiktok',c:'Downloader',n:'TikTok',i:'video',p:'/api/snaptik/',kind:'json',parse:P.tt,f:[{k:'url',l:'Link TikTok',t:LK,ph:'https://vt.tiktok.com/...'}]},
   {id:'instagram',c:'Downloader',n:'Instagram',i:'camera',p:'/api/sanapsave',kind:'json',parse:P.ig,f:[{k:'url',l:'Link Instagram',t:LK,ph:'https://www.instagram.com/p/...'}]},
+  {id:'igall',c:'Downloader',n:'Instagram All Posts',i:'camera',p:'/api/ig',kind:'json',parse:P.igall,f:[{k:'url',l:'Link Instagram (Post / Reels / Carousel)',t:LK,ph:'https://www.instagram.com/p/...'}]},
+  {id:'igstories',c:'Downloader',n:'Instagram Stories',i:'camera',p:'/api/igstories/',kind:'json',parse:P.igstories,f:[{k:'username',l:'Username Instagram',ph:'instagram',norm:userNorm}]},
+  {id:'fb',c:'Downloader',n:'Facebook',i:'film',p:'/api/fb',kind:'json',parse:P.fb,f:[{k:'url',l:'Link Video / Reels Facebook',t:LK,ph:'https://www.facebook.com/...'}]},
+  {id:'spoplay',c:'Downloader',n:'Spotify Play',i:'headphones',p:'/api/spotifyplay',kind:'json',parse:P.spoplay,f:[{k:'q',l:'Judul lagu / artis',ph:'Judul lagu...'}]},
+  {id:'spopl',c:'Downloader',n:'Spotify Playlist',i:'disc-3',p:'/api/spotifypl',kind:'json',parse:P.spopl,f:[{k:'url',l:'Link Playlist Spotify',t:LK,ph:'https://open.spotify.com/playlist/...'}]},
   {id:'capcut',c:'Downloader',n:'CapCut',i:'clapperboard',p:'/api/capcut',kind:'json',parse:P.cap,f:[{k:'url',l:'Link CapCut',t:LK,ph:'https://www.capcut.com/tv2/...'}]},
   {id:'spotify',c:'Downloader',n:'Spotify',i:'headphones',p:'/api/spotify',kind:'json',parse:P.spo,f:[{k:'url',l:'Link Spotify',t:LK,ph:'https://open.spotify.com/track/...'}]},
   {id:'applemusic',c:'Downloader',n:'Apple Music',i:'disc-3',p:'/api/applemusic',kind:'json',parse:P.apple,f:[{k:'url',l:'Link Apple Music',t:LK,ph:'https://music.apple.com/...'}]},
@@ -1281,29 +1532,30 @@ const T=[
 
   {id:'ff',c:'Profile Lookup',n:'FF Profile Lookup',i:'crosshair',p:'/api/ff',kind:'json',parse:P.ff,notice:'Pencarian profil publik Free Fire berdasarkan UID. Gunakan secara bijak dan sesuai etika.',f:[{k:'id',l:'UID Free Fire',ph:'7606762852',im:'numeric',minLen:5}]},
   {id:'roblox',c:'Profile Lookup',n:'Roblox Profile Lookup',i:'gamepad-2',p:'/api/roblox',kind:'json',parse:P.rbx,notice:'Pencarian profil publik Roblox berdasarkan username. Gunakan secara bijak dan sesuai etika.',f:[{k:'username',l:'Username Roblox',ph:'Linkmon99',norm:userNorm}]},
+  {id:'ml',c:'Profile Lookup',n:'ML Profile Lookup',i:'gamepad-2',p:'/api/ml',kind:'json',parse:P.ml,notice:'Pencarian profil publik Mobile Legends berdasarkan User ID dan Zone ID. Gunakan secara bijak dan sesuai etika.',f:[{k:'id',l:'User ID',ph:'12345678',im:'numeric'},{k:'zone',l:'Zone ID',ph:'1234',im:'numeric'}]},
+  {id:'pubg',c:'Profile Lookup',n:'PUBG Profile Lookup',i:'crosshair',p:'/api/pubg',kind:'json',parse:P.pubg,notice:'Pencarian profil publik PUBG berdasarkan ID. Gunakan secara bijak dan sesuai etika.',f:[{k:'id',l:'ID PUBG',ph:'5123456789',im:'numeric'}]},
+  {id:'ttstalk',c:'Profile Lookup',n:'TikTok Profile Lookup',i:'music-2',p:'/api/tiktokstalker',kind:'json',parse:P.ttstalk,notice:'Pencarian profil publik TikTok berdasarkan username. Gunakan secara bijak dan sesuai etika.',f:[{k:'username',l:'Username TikTok',ph:'tiktok',norm:userNorm}]},
+  {id:'twstalk',c:'Profile Lookup',n:'Twitter/X Profile Lookup',i:'at-sign',p:'/api/stalkertwiter',kind:'json',parse:P.twstalk,notice:'Pencarian profil publik Twitter/X berdasarkan username. Gunakan secara bijak dan sesuai etika.',f:[{k:'username',l:'Username Twitter/X',ph:'elonmusk',norm:userNorm}]},
+  {id:'ghstalk',c:'Profile Lookup',n:'GitHub Profile Lookup',i:'user',p:'/api/githubstalker',kind:'json',parse:P.ghstalk,notice:'Pencarian profil publik GitHub berdasarkan username. Gunakan secara bijak dan sesuai etika.',f:[{k:'username',l:'Username GitHub',ph:'torvalds',norm:userNorm}]},
   {id:'igstalk',c:'Profile Lookup',n:'Instagram Profile Lookup',i:'at-sign',p:'/api/instagramstalker',kind:'json',parse:P.igs,notice:'Pencarian informasi dasar profil publik Instagram. Gunakan secara bijak dan sesuai etika.',f:[{k:'username',l:'Username Instagram',ph:'instagram',norm:userNorm}]},
 
   {id:'removebg',c:'Tools',n:'Remove Background',i:'eraser',p:'/tools/remove/',kind:'img',chk:1,f:[{k:'url',l:'Gambar',t:IMG}]},
   {id:'autotrace',c:'Tools',n:'Auto Trace',i:'pen-tool',p:'/api/autotrace/',kind:'json',parse:P.trace,f:[{k:'url',l:'Gambar',t:IMG,up:1}]},
   {id:'pngtojpg',c:'Tools',n:'PNG to JPG',i:'file-image',p:'/api/pngtojpg/',kind:'img',f:[{k:'url',l:'Gambar PNG',t:IMG,acc:'image/png'}]},
   {id:'ampreset',c:'Tools',n:'AM Preset',i:'sliders-horizontal',p:'/api/ampreset',kind:'json',parse:P.amp,f:[{k:'url',l:'Link TikTok preset',t:LK,ph:'https://vt.tiktok.com/...'}]},
-  {id:'amverif',c:'Tools',n:'AM Verif',i:'shield-check',p:'/am/verif/',kind:'json',parse:P.amverif,
-    noticeHtml:'<b>Cara pakai:</b> (1) Ambil API key di <a href="https://api.nexadev.my.id/home" target="_blank" rel="noopener" style="color:var(--ac);font-weight:600;text-decoration:underline">api.nexadev.my.id/home</a> (<b>1 API Key berlaku untuk 1 kali verifikasi</b>). (2) Kirim permintaan verifikasi dari Alight Motion terlebih dahulu hingga notifikasi email masuk, lalu salin tautan verifikasi dari email tersebut dan tempel ke kolom <b>Link Verifikasi</b>.',
-    f:[
-      {k:'key',l:'API Key',ph:'YOUR_KEY'},
-      {k:'email',l:'Email',t:'email',im:'email',ph:'user@email.com'},
-      {k:'link',l:'Link Verifikasi',t:LK,ph:'https://alight-creative.firebaseapp.com/__/auth/links?...'}
-    ]
-  },
   {id:'wink',c:'Tools',n:'Wink HD',i:'sparkles',p:'/api/wink',kind:'json',parse:P.wink,f:[{k:'url',l:'Gambar',t:IMG}]},
-  {id:'bypass',c:'Tools',n:'Linkvertise Bypass',i:'link',p:'/api/bypass',kind:'json',parse:P.bypass,
-    noticeHtml:'<b>Linkvertise Bypass:</b> Lewati halaman iklan Linkvertise untuk mengambil link tujuan secara langsung. <b>1 API Key berlaku untuk 1 kali bypass</b> — ambil key di <a href="https://api.nexadev.my.id/home" target="_blank" rel="noopener" style="color:var(--ac);font-weight:600;text-decoration:underline">api.nexadev.my.id/home</a>.',
-    f:[
-      {k:'key',l:'API Key',ph:'YOUR_KEY'},
-      {k:'url',l:'Link Linkvertise',t:LK,ph:'https://linkvertise.com/519136/resource-pack-hd?o=sharing'}
-    ]
-  },
+  {id:'hd',c:'Tools',n:'HD Gambar',i:'sparkles',p:'/tools/hd/',kind:'img',f:[{k:'image',l:'Gambar',t:IMG}]},
+  {id:'upscale',c:'Tools',n:'Upscale',i:'sparkles',p:'/api/upscale',kind:'img',f:[{k:'url',l:'Gambar',t:IMG}]},
+  {id:'upscale1',c:'Tools',n:'Upscale v1',i:'sparkles',p:'/api/upscale1',kind:'img',f:[{k:'url',l:'Gambar',t:IMG},{k:'resolusi',l:'Resolusi',d:'4',ph:'2 / 4 / 8',opt:1}]},
+  {id:'remini',c:'Tools',n:'Remini HD',i:'sparkles',p:'/api/remini',kind:'img',f:[{k:'url',l:'Gambar',t:IMG}]},
+  {id:'ssweb',c:'Tools',n:'Screenshot Website',i:'smartphone',p:'/api/ss',kind:'img',f:[{k:'url',l:'URL Website',t:LK,ph:'https://example.com'},{k:'device',l:'Perangkat',t:'sel',o:['desktop','phone','tablet']}]},
   {id:'uploader',c:'Tools',n:'Uploader',i:'cloud-upload',kind:'uploader',f:[]},
+
+  {id:'ytsearch',c:'Search',n:'YouTube Search',i:'search',p:'/tools/ytsearch',kind:'json',parse:P.ytsearch,f:[{k:'q',l:'Kata kunci video',ph:'tutorial coding'}]},
+  {id:'lyric',c:'Search',n:'Lirik Lagu',i:'music',p:'/api/lyric',kind:'json',parse:P.lyric,f:[{k:'q',l:'Judul lagu / artis',ph:'Hati-Hati di Jalan'}]},
+  {id:'pinsearch',c:'Search',n:'Pinterest Search',i:'pin',p:'/api/pin',kind:'json',parse:P.pinsearch,f:[{k:'q',l:'Kata kunci gambar',ph:'wallpaper estetik'}]},
+  {id:'mcpdl',c:'Search',n:'MCPDL Search',i:'gamepad-2',p:'/api/mcpdl/',kind:'json',parse:P.mcpdl,f:[{k:'q',l:'Cari mod / addon Minecraft',ph:'shader'}]},
+  {id:'stickerget',c:'Search',n:'Sticker.ly Detail',i:'sticker',p:'/api/stickerget',kind:'json',parse:P.stickerget,f:[{k:'url',l:'Link pack Sticker.ly',t:LK,ph:'https://sticker.ly/s/...'}]},
 
   {id:'quran',c:'Islami',n:"Al-Qur'an Audio",i:'book-open',p:'/api/quranaudio/',kind:'json',parse:P.qr,x:{mode:'full'},f:[{k:'surah',al:'surat',l:'Nomor surat (1–114)',ph:'1',im:'numeric',min:1,max:114}]},
   {id:'sholat',c:'Islami',n:'Jadwal Sholat',i:'moon-star',kind:'sholat',f:[]},
@@ -1325,7 +1577,7 @@ const T=[
 
   {id:'stiker',c:'Bot',n:'WhatsApp Sticker Maker',i:'sticker',kind:'stiker',f:[]}
 ];
-const CATS=['Semua','Favorit','Downloader','Generator','Profile Lookup','Tools','Islami','AI','Anime','Komik','Info','Hiburan','Bot'];
+const CATS=['Semua','Favorit','Downloader','Generator','Profile Lookup','Tools','Search','Islami','AI','Anime','Komik','Info','Hiburan','Bot'];
 let cat='Semua',q='';
 
 /* ===== form cari dipakai bareng ===== */
@@ -1583,7 +1835,13 @@ async function run(t,v){
   const ct=r.headers.get('content-type')||'';
   if(t.kind==='img'){
     if(r.ok&&ct.startsWith('image/'))return{blob:await r.blob()};
-    let m='';try{const j=await r.json();m=j.message||j.error||''}catch{}
+    if(r.ok&&ct.startsWith('video/'))return{vblob:await r.blob()};
+    let m='',j=null;try{j=await r.json();m=j.message||j.error||''}catch{}
+    if(r.ok&&j&&j.status!==false&&j.ok!==false&&j.success!==false){
+      const d=j.data||j.result||{};
+      const u=okU(j.resultUrl||j.url||j.image||(typeof d==='string'?d:d.url||d.image||d.result||d.download_url));
+      if(u)return{src:u};
+    }
     throw new Error((typeof m==='string'&&m)||'Gagal membuat gambar (HTTP '+r.status+')');
   }
   let j;try{j=await r.json()}catch{throw new Error('Respons server bukan JSON yang valid (HTTP '+r.status+')')}
@@ -1622,6 +1880,11 @@ function show(m,box){
   +(m.html||'')
   +(curAyat.length?ayatHtml(m):'')
   +(!dls.length&&!inf.length&&!m.text&&!curAyat.length&&!m.html&&!stats.length?'<div class="err">Tidak ada hasil yang dapat ditampilkan.</div>':'')+'</div>';
+}
+function showVid(b,t,box){
+  const u=URL.createObjectURL(b);
+  box.innerHTML=`<div class="res"><video class="big" controls autoplay loop playsinline src="${u}"></video><div class="row"><button type="button" class="b k" style="flex:1" id="sv"><i data-lucide="download"></i>Unduh</button><a class="b" href="${u}" target="_blank" rel="noopener"><i data-lucide="external-link"></i></a></div></div>`;
+  $('#sv').onclick=()=>save(b,t.id+'-'+Date.now()+'.'+(ext(b.type)||'mp4'));
 }
 function showImg(b,t,box,src){
   const u=src||URL.createObjectURL(b);
@@ -1715,7 +1978,7 @@ function tool(t,preset){
     const iv=setInterval(()=>{const el=$('#el');if(el)el.textContent='Memproses... '+Math.floor((Date.now()-t0)/1000)+'s'},1000);
     try{
       const r=await run(t,v);out.innerHTML='';
-      r.src?showImg(null,t,out,r.src):r.blob?showImg(r.blob,t,out):show(r.m,out);
+      r.vblob?showVid(r.vblob,t,out):r.src?showImg(null,t,out,r.src):r.blob?showImg(r.blob,t,out):show(r.m,out);
     }catch(err){
       out.innerHTML=`<div class="err"><i data-lucide="triangle-alert"></i><span class="g1">${esc(err.message)}</span><button type="button" class="b sm" id="retry">Coba lagi</button></div>`;
       $('#retry').onclick=()=>fm.requestSubmit();
